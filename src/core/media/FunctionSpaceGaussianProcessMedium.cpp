@@ -16,6 +16,20 @@
 
 namespace Tungsten {
 
+    std::string FunctionSpaceGaussianProcessMedium::transmittanceEstimatorToString(GPTransmittanceEstimator estimator)
+    {
+        return estimator == GPTransmittanceEstimator::Direct ? "direct" : "track_length";
+    }
+
+    GPTransmittanceEstimator FunctionSpaceGaussianProcessMedium::stringToTransmittanceEstimator(const std::string& name)
+    {
+        if (name == "track_length")
+            return GPTransmittanceEstimator::TrackLength;
+        else if (name == "direct")
+            return GPTransmittanceEstimator::Direct;
+        FAIL("Invalid transmittance estimator: '%s'", name);
+    }
+
     FunctionSpaceGaussianProcessMedium::FunctionSpaceGaussianProcessMedium()
         : GaussianProcessMedium(
             std::make_shared<GaussianProcess>(std::make_shared<SphericalMean>(), std::make_shared<SquaredExponentialCovariance>()), 
@@ -35,6 +49,12 @@ namespace Tungsten {
         value.getField("step_size_cov", _stepSizeCov);
         value.getField("step_size", _stepSize);
         value.getField("skip_space", _skipSpace);
+
+        std::string estimatorString = transmittanceEstimatorToString(_transmittanceEstimator);
+        double transmittanceStep = _transmittanceStep;
+        value.getField("transmittance_estimator", estimatorString);
+        value.getField("transmittance_step", transmittanceStep);
+        setTransmittanceEstimator(stringToTransmittanceEstimator(estimatorString), transmittanceStep);
     }
 
     rapidjson::Value FunctionSpaceGaussianProcessMedium::toJson(Allocator& allocator) const
@@ -45,6 +65,8 @@ namespace Tungsten {
             "step_size_cov", _stepSizeCov,
             "step_size", _stepSize,
             "skip_space", _skipSpace,
+            "transmittance_estimator", transmittanceEstimatorToString(_transmittanceEstimator),
+            "transmittance_step", _transmittanceStep,
         };
     }
 
@@ -312,83 +334,107 @@ namespace Tungsten {
     }
     
 
-    /*Vec3f FunctionSpaceGaussianProcessMedium::transmittance(PathSampleGenerator& sampler, const Ray& ray, bool startOnSurface,
-        bool endOnSurface, MediumSample * sample) const
+    // One factor per Gaussian process: the parts of a union are independent, so the ray clears the
+    // union with the product of the probabilities that it clears each part. The estimates are
+    // independent as well, hence so is the product of their expected values. memory holds the field
+    // that the previous ray segment sampled, or null if the segment starts in free space.
+    static double directTransmittance(const GPSampleNode& node, const GPRealNode* memory, GPCorrelationContext ctxt,
+        const Vec3d& start, const Vec3d& rd, double length, double step, DirectTransmittance::Random& rng)
     {
+        if (auto csg = dynamic_cast<const GPSampleNodeCSG*>(&node)) {
+            auto csgMemory = static_cast<const GPRealNodeCsg*>(memory);
+            double left = directTransmittance(*csg->left(), csgMemory ? csgMemory->_left.get() : nullptr,
+                ctxt, start, rd, length, step, rng);
+            if (left == 0.)
+                return 0.;
+            return left * directTransmittance(*csg->right(), csgMemory ? csgMemory->_right.get() : nullptr,
+                ctxt, start, rd, length, step, rng);
+        }
+
+        auto& gp = static_cast<const GaussianProcess&>(node);
+        DirectTransmittance::RayField field;
+        double sigma, scale;
+        gp._cov->directTransmittanceKernel(rd, field.kernel, sigma, scale);
+        field.length = length * scale;
+        field.step = step;
+
+        auto homogeneous = dynamic_cast<const HomogeneousMean*>(gp._mean.get());
+        if (!homogeneous || (*gp._mean)(Derivative::None, start, rd) != 0.) {
+            field.mean = [&gp, start, rd, sigma, scale](double t) {
+                return (*gp._mean)(Derivative::None, start + rd * (t / scale), rd) / sigma;
+            };
+        }
+
+        if (!memory)
+            return DirectTransmittance::freeSpace(field, rng);
+
+        auto real = static_cast<const GPRealNodeValues*>(memory);
+        // A shadow ray may have reduced the stored values to the last one (see applyMemory)
+        size_t n = real->_values.size();
+        double value = real->_values(real->_isIntersect && n > 1 ? n - 2 : n - 1, 0) / sigma;
+        // The hit is interpolated between two values, which leaves a rounding error
+        if (std::abs(value) < 1e-9)
+            value = 0.;
+        if (field.mean)
+            field.meanSlope = (*gp._mean)(Derivative::First, start, rd) / (sigma * scale);
+        return DirectTransmittance::fromVertex(field, value, ctxt == GPCorrelationContext::Goldfish,
+            real->_sampledGrad.dot(rd) / (sigma * scale), rng);
+    }
+
+    Vec3f FunctionSpaceGaussianProcessMedium::transmittance(PathSampleGenerator& sampler, const Ray& ray, bool startOnSurface,
+        bool endOnSurface, MediumSample* sample) const
+    {
+        if (_transmittanceEstimator == GPTransmittanceEstimator::TrackLength)
+            return GaussianProcessMedium::transmittance(sampler, ray, startOnSurface, endOnSurface, sample);
+
         if (ray.farT() == Ray::infinity())
             return Vec3f(0.0f);
 
-        auto rd = vec_conv<Vec3d>(ray.dir());
-
-        switch (_intersectMethod) {
-            case GPIntersectMethod::GPDiscrete:
-            {
-                std::vector<Vec3d> points(_samplePoints);
-                std::vector<Derivative> derivs(_samplePoints);
-
-                for (int i = 0; i < points.size(); i++) {
-                    float t = lerp(ray.nearT(), ray.farT(), (i + sampler.next1D()) / _samplePoints);
-                    points[i] = vec_conv<Vec3d>(ray.pos() + t * ray.dir());
-                    derivs[i] = Derivative::None;
-                }
-
-                Eigen::MatrixXd gpSamples;
-                int startSign = 1;
-
-                if (startOnSurface) {
-                    std::array<Vec3d, 1> cond_pts = { points[0] };
-                    std::array<Derivative, 1> cond_deriv = { Derivative::None };
-                    std::array<double, 1> cond_vs = { _gp->sample_start_value(points[0], sampler) };
-                    std::array<Constraint, 1> constraints = { {0, 0, 0, FLT_MAX } };
-                    gpSamples = _gp->sample_cond(
-                        points.data(), derivs.data(), points.size(), nullptr,
-                        cond_pts.data(), cond_vs.data(), cond_deriv.data(), cond_pts.size(), nullptr,
-                        constraints.data(), constraints.size(),
-                        rd, 10, sampler);
-                }
-                else {
-                    if (!sample) {
-                        std::cout << "what\n";
-                        return Vec3f(0.f);
-                    }
-
-                    std::array<Vec3d, 2> cond_pts = { points[0], points[0] };
-                    std::array<Derivative, 2> cond_deriv = { Derivative::None, Derivative::First };
-
-                    double deriv = sample->aniso.dot(vec_conv<Vec3d>(ray.dir().normalized()));
-                    startSign = deriv < 0 ? -1 : 1;
-                    std::array<double, 2> cond_vs = { 0, deriv };
-
-                    gpSamples = _gp->sample_cond(
-                        points.data(), derivs.data(), points.size(), nullptr,
-                        cond_pts.data(), cond_vs.data(), cond_deriv.data(), cond_pts.size(), nullptr,
-                        nullptr, 0,
-                        rd, 10, sampler) * startSign;
-                }
-
-                int madeItCnt = 0;
-                for (int s = 0; s < gpSamples.cols(); s++) {
-
-                    bool madeIt = true;
-                    for (int p = 0; p < _samplePoints; p++) {
-                        if (gpSamples(p, s) < 0) {
-                            madeIt = false;
-                            break;
-                        }
-                    }
-
-                    if (madeIt) madeItCnt++;
-                }
-
-                return Vec3f(float(madeItCnt) / gpSamples.cols());
-            }
-            case GPIntersectMethod::Mean:
-            {
-                MediumState state;
-                state.firstScatter = startOnSurface;
-                double t;
-                return intersectMean(sampler, ray, state, t) ? Vec3f(0.f) : Vec3f(1.f);
-            }
+        const GPRealNode* memory = nullptr;
+        if (!startOnSurface) {
+            if (!sample || !sample->ctxt)
+                FAIL("Direct transmittance: a ray that starts inside the medium needs the previous hit");
+            memory = static_cast<const GPContextFunctionSpace*>(sample->ctxt)->values.get();
         }
-    }*/
+
+        auto rd = vec_conv<Vec3d>(ray.dir()).normalized();
+        auto start = vec_conv<Vec3d>(ray.pos()) + (double)ray.nearT() * rd;
+        uint64 seed = uint64(sampler.uniformGenerator().nextI()) << 32;
+        seed |= sampler.uniformGenerator().nextI();
+        DirectTransmittance::Random rng(seed);
+        return Vec3f(float(directTransmittance(*_gp, memory, _ctxt, start, rd,
+            (double)ray.farT() - (double)ray.nearT(), _transmittanceStep, rng)));
+    }
+
+    static void checkDirectTransmittance(const GPSampleNode& node) {
+        if (auto csg = dynamic_cast<const GPSampleNodeCSG*>(&node)) {
+            checkDirectTransmittance(*csg->left());
+            checkDirectTransmittance(*csg->right());
+            return;
+        }
+        auto gp = dynamic_cast<const GaussianProcess*>(&node);
+        DirectTransmittance::Kernel kernel;
+        double sigma, scale;
+        if (!gp || !gp->_cov->directTransmittanceKernel(Vec3d(1., 0., 0.), kernel, sigma, scale))
+            FAIL("Direct transmittance supports the stationary squared exponential and Matern 5/2 (v = 2.5) covariances");
+        if (gp->_embedCov || gp->_conditioningDataPath || !gp->_globalCondPs.empty())
+            FAIL("Direct transmittance does not support conditioning data or an embedded covariance");
+    }
+
+    void FunctionSpaceGaussianProcessMedium::checkDirectTransmittance() const {
+        if (_ctxt != GPCorrelationContext::Goldfish && _ctxt != GPCorrelationContext::Dori)
+            FAIL("Direct transmittance supports the correlation contexts 'goldfish' (Renewal+) and 'dori' (Renewal)");
+        if (_intersectMethod != GPIntersectMethod::GPDiscrete)
+            FAIL("Direct transmittance needs the intersect method 'gp_discrete'");
+        if (!(_transmittanceStep > 0.))
+            FAIL("transmittance_step must be positive");
+        Tungsten::checkDirectTransmittance(*_gp);
+    }
+
+    void FunctionSpaceGaussianProcessMedium::setTransmittanceEstimator(GPTransmittanceEstimator estimator, double step) {
+        _transmittanceEstimator = estimator;
+        _transmittanceStep = step;
+        if (estimator == GPTransmittanceEstimator::Direct)
+            checkDirectTransmittance();
+    }
 }

@@ -12,6 +12,7 @@
 
 #include <math/SdfFunctions.hpp>
 #include <math/GPNeuralNetwork.hpp>
+#include <math/DirectTransmittance.hpp>
 
 #include <autodiff/forward/real/real.hpp>
 #include <autodiff/forward/real/eigen.hpp>
@@ -139,6 +140,12 @@ namespace Tungsten {
         virtual void loadResources() override;
 
         virtual bool isMonotonic() const { return true; }
+
+        // For kernels that DirectTransmittance supports: the kernel, the standard deviation of the
+        // field, and the kernel units per unit distance along the direction rd.
+        virtual bool directTransmittanceKernel(const Vec3d& rd, DirectTransmittance::Kernel& kernel, double& sigma, double& scale) const {
+            return false;
+        }
 
         double compute_beckmann_roughness(Vec3d p = Vec3d(0.)) {
             double L2 = (*this)(Derivative::First, Derivative::First, p, p, Vec3d(1., 0., 0.), Vec3d(1., 0., 0.));
@@ -1140,6 +1147,13 @@ namespace Tungsten {
             return vec_conv<Vec3d>(SampleWarp::uniformSphere(sampler.next2D()) * _aniso).normalized() * rad;
         }
 
+        virtual bool directTransmittanceKernel(const Vec3d& rd, DirectTransmittance::Kernel& kernel, double& sigma, double& scale) const override {
+            kernel = DirectTransmittance::Kernel::SquaredExponential;
+            sigma = _sigma;
+            scale = sqrt(dist2(Vec3d(0.), rd, _aniso)) / _l;
+            return true;
+        }
+
     private:
         float _sigma, _l;
 
@@ -1262,8 +1276,8 @@ namespace Tungsten {
 
         virtual double spectral_density(double s) const {
             const int D = 1;
-            return pow(2, D) * pow(PI, D / 2.) * std::lgamma(_v + D / 2.) *
-                pow(2 * _v, _v) / (std::lgamma(_v) * pow(_l, 2 * _v)) * pow(2 * _v / sqr(_l) + 4 * sqr(PI) * sqr(s), -(_v + D / 2.));
+            return pow(2, D) * pow(PI, D / 2.) * std::tgamma(_v + D / 2.) *
+                pow(2 * _v, _v) / (std::tgamma(_v) * pow(_l, 2 * _v)) * pow(2 * _v / sqr(_l) + 4 * sqr(PI) * sqr(s), -(_v + D / 2.));
         }
 
         virtual double sample_spectral_density(PathSampleGenerator& sampler, Vec3d p = Vec3d(0.)) const override {
@@ -1276,39 +1290,62 @@ namespace Tungsten {
             return Vec2d(sin(angle), cos(angle)) * r;
         }
 
+        virtual bool directTransmittanceKernel(const Vec3d& rd, DirectTransmittance::Kernel& kernel, double& sigma, double& scale) const override {
+            if (_v != 2.5f)
+                return false;
+            kernel = DirectTransmittance::Kernel::Matern52;
+            sigma = _sigma;
+            scale = sqrt(5. * dist2(Vec3d(0.), rd, _aniso)) / _l;
+            return true;
+        }
+
     private:
         float _sigma, _v, _l;
 
-        FloatD bessel_k(double n, FloatD x) const {
-            FloatD result;
-            result[0] = std::cyl_bessel_k(n, x.val());
-            result[1] = x[1] * (-std::cyl_bessel_k(n - 1, x.val()) - n / x.val() * std::cyl_bessel_k(n + 1, x.val()));
-            return result;
+        // x^n K_n(x), with its limit at x = 0 for n > 0
+        static double scaledBessel(double n, double x) {
+            if (x < 1e-8) {
+                if (n > 0)
+                    return pow(2., n - 1) * std::tgamma(n);
+                x = 1e-8;
+            }
+            return pow(x, n) * std::cyl_bessel_k(std::abs(n), x);
         }
 
-        FloatDD bessel_k(double n, FloatDD x) const {
-            FloatDD result;
-            result.val.val = std::cyl_bessel_k(n, x.val.val);
-            result.val.grad = x.val.val * (-std::cyl_bessel_k(n - 1, x.val.val) - n / x.val.val * std::cyl_bessel_k(n + 1, x.val.val));
-            return result;
+        // The covariance and its first two derivatives with respect to the squared distance.
+        // With x = sqrt(2v absq)/l, they follow from d/dx [x^n K_n(x)] = -x^n K_{n-1}(x).
+        std::array<double, 3> derivatives(double absq) const {
+            double scale = 2. * _v / sqr(double(_l));
+            double x = sqrt(scale * absq);
+            double norm = sqr(double(_sigma)) * pow(2., 1. - _v) / std::tgamma(_v);
+            return {
+                norm * scaledBessel(_v, x),
+                norm * scaledBessel(_v - 1, x) * (-0.5 * scale),
+                norm * scaledBessel(_v - 2, x) * sqr(0.5 * scale)
+            };
         }
 
         virtual FloatD cov(FloatD absq) const override {
-            auto r_scl = sqrt(2 * _v * absq) / _l;
-            return pow(2, 1 - _v) / std::lgamma(_v) * pow(r_scl, _v) * bessel_k(_v, r_scl);
+            auto f = derivatives(absq[0]);
+            FloatD result;
+            result[0] = f[0];
+            result[1] = f[1] * absq[1];
+            result[2] = f[2] * sqr(absq[1]) + f[1] * absq[2];
+            return result;
         }
 
         virtual FloatDD cov(FloatDD absq) const override {
-            auto r_scl = sqrt(2 * _v * absq) / _l;
-            return pow(2, 1 - _v) / std::lgamma(_v) * pow(r_scl, _v) * bessel_k(_v, r_scl);
+            auto f = derivatives(absq.val.val);
+            FloatDD result;
+            result.val.val = f[0];
+            result.val.grad = f[1] * absq.val.grad;
+            result.grad.val = f[1] * absq.grad.val;
+            result.grad.grad = f[2] * absq.val.grad * absq.grad.val + f[1] * absq.grad.grad;
+            return result;
         }
 
         virtual double cov(double absq) const override {
-            if (absq < 0.0000001) {
-                return sqr(_sigma);
-            }
-            auto r_scl = sqrt(2. * _v * absq) / _l;
-            return sqr(_sigma) * pow(2, 1. - _v) / std::lgamma(_v) * pow(r_scl, _v) * std::cyl_bessel_k(_v, r_scl);
+            return derivatives(absq)[0];
         }
     };
 

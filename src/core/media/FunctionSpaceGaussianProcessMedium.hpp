@@ -7,6 +7,11 @@ namespace Tungsten {
 
 class GaussianProcess;
 
+enum class GPTransmittanceEstimator {
+    TrackLength, // Sample a hit and test whether it lies beyond the ray's end (Seyb et al. 2024)
+    Direct       // Unbiased estimate of the probability that the ray is clear, see math/DirectTransmittance.hpp
+};
+
 class FunctionSpaceGaussianProcessMedium : public GaussianProcessMedium
 {
     int _samplePoints;
@@ -14,7 +19,15 @@ class FunctionSpaceGaussianProcessMedium : public GaussianProcessMedium
     double _stepSize;
     double _skipSpace;
 
+    GPTransmittanceEstimator _transmittanceEstimator = GPTransmittanceEstimator::TrackLength;
+    double _transmittanceStep = 0.5;
+
+    void checkDirectTransmittance() const;
+
 public:
+    static GPTransmittanceEstimator stringToTransmittanceEstimator(const std::string& name);
+    static std::string transmittanceEstimatorToString(GPTransmittanceEstimator estimator);
+
     FunctionSpaceGaussianProcessMedium();
     FunctionSpaceGaussianProcessMedium(std::shared_ptr<GaussianProcess> gp, 
         std::vector<std::shared_ptr<PhaseFunction>> phase,
@@ -46,8 +59,10 @@ public:
 
     virtual bool intersectGP(PathSampleGenerator& sampler, const Ray& ray, MediumState& state, double& t) const override;
 
-    /*virtual Vec3f transmittance(PathSampleGenerator& sampler, const Ray& ray, bool startOnSurface,
-        bool endOnSurface, MediumSample * sample) const override;*/
+    virtual Vec3f transmittance(PathSampleGenerator& sampler, const Ray& ray, bool startOnSurface,
+        bool endOnSurface, MediumSample * sample) const override;
+
+    void setTransmittanceEstimator(GPTransmittanceEstimator estimator, double step = 0.5);
 };
 
 }

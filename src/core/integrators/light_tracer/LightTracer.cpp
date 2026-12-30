@@ -93,7 +93,7 @@ void LightTracer::traceSample(PathSampleGenerator &sampler)
 
         }
 
-        if (throughput.max() == 0.0f)
+        if (std::abs(throughput).max() == 0.0f)
             break;
         if (std::isnan(ray.dir().sum() + ray.pos().sum()))
             break;

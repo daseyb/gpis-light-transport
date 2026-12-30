@@ -122,7 +122,7 @@ Vec3f PathTracer::traceSample(Vec2u pixel, PathSampleGenerator &sampler)
             }
         }
 
-        if (throughput.max() == 0.0f)
+        if (std::abs(throughput).max() == 0.0f)
             break;
 
         float roulettePdf = std::abs(throughput).max();
