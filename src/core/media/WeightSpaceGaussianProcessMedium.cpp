@@ -163,13 +163,14 @@ namespace Tungsten {
             t = 0;
             double sig = sig_0;
 
-            auto p = vec_conv<Vec3d>(ray.pos()) + (t + ray.nearT()) * rd;
+            // p is the ray start at nearT, and t is the distance from there
+            auto p = vec_conv<Vec3d>(ray.pos()) + double(ray.nearT()) * rd;
             double f0 = real.evaluate(p);
 
             int sign0 = f0 < 0 ? -1 : 1;
 
             for (int i = 0; i < 2048 * 4; i++) {
-                auto p_c = p + (t + ray.nearT() + delta) * rd;
+                auto p_c = p + (t + delta) * rd;
                 double f_c = real.evaluate(p_c);
                 int signc = f_c < 0 ? -1 : 1;
 
@@ -178,7 +179,7 @@ namespace Tungsten {
                     return true;
                 }
 
-                auto c = p + (t + ray.nearT() + sig * 0.5) * rd;
+                auto c = p + (t + sig * 0.5) * rd;
                 auto v = sig * 0.5 * rd;
 
                 double nsig;
@@ -208,18 +209,25 @@ namespace Tungsten {
             double f0 = real.evaluate(p);
             int sign0 = f0 < 0 ? -1 : 1;
 
-            double pf = f0;
-            t = ray.nearT() + _rayMarchStepSize * sampler.next1D();
+            double prevT = ray.nearT();
+            t = prevT + _rayMarchStepSize * sampler.next1D();
             while (t < ray.farT()) {
                 auto p_c = p + t * rd;
                 double f_c = real.evaluate(p_c);
                 int signc = f_c < 0 ? -1 : 1;
                 if (signc != sign0) {
-                    t = lerp(t - _rayMarchStepSize, t, (f_c - pf) / _rayMarchStepSize);
+                    // Bisect the crossing, and return the end on the starting side of the
+                    // surface. Otherwise the next ray from this point can start inside it.
+                    for (int i = 0; i < 10; i++) {
+                        double midT = 0.5 * (prevT + t);
+                        int signm = real.evaluate(p + midT * rd) < 0 ? -1 : 1;
+                        (signm == sign0 ? prevT : t) = midT;
+                    }
+                    t = prevT;
                     return true;
                 }
 
-                pf = f_c;
+                prevT = t;
                 t += _rayMarchStepSize;
             }
 
