@@ -1216,10 +1216,14 @@ namespace Tungsten {
         virtual bool hasAnalyticSpectralDensity() const override { return true; }
 
         virtual double spectral_density(double s) const {
+            // For _a > 0.5 the density has a finite limit at 0, where the Bessel function is infinite
+            if (s == 0 && _a > 0.5)
+                return sqrt(2. * _a / PI) * _l * std::tgamma(_a - 0.5) / std::tgamma(_a);
+
             double norm = 1.0 / (sqrt(PI / 2.) * sqr(_sigma));
             return norm * (pow(2., 5. / 4. - _a / 2) * pow(1 / (_a * _l * _l), -(1. / 4.) - _a /
                 2) * _sigma * _sigma * pow(abs(s), -0.5 + _a) *
-                std::cyl_bessel_k(0.5 - _a, (sqrt(2) * abs(s)) / sqrt(1. / (_a * _l * _l)))) / std::tgamma(_a);
+                std::cyl_bessel_k(std::abs(0.5 - _a), (sqrt(2) * abs(s)) / sqrt(1. / (_a * _l * _l)))) / std::tgamma(_a);
         }
 
         virtual double sample_spectral_density(PathSampleGenerator& sampler, Vec3d p = Vec3d(0.)) const override {
