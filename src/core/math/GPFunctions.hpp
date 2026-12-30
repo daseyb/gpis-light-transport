@@ -175,6 +175,21 @@ namespace Tungsten {
     };
 
     class StationaryCovariance : public CovarianceFunction {
+    protected:
+        // _aniso scales the squared distance per axis, so frequencies scale by its square root.
+        Vec3d applyAniso(const Vec3d& freq) const {
+            return freq * std::sqrt(vec_conv<Vec3d>(_aniso));
+        }
+
+        Vec2d applyAniso(const Vec2d& freq) const {
+            return freq * std::sqrt(vec_conv<Vec3d>(_aniso)).xy();
+        }
+
+        // In 1D, the kernel along the x axis
+        double applyAniso(double freq) const {
+            return freq * sqrt(double(_aniso.x()));
+        }
+
     private:
         virtual FloatD cov(FloatD absq) const = 0;
         virtual FloatDD cov(FloatDD absq) const = 0;
@@ -1132,19 +1147,18 @@ namespace Tungsten {
         }
 
         virtual double sample_spectral_density(PathSampleGenerator& sampler, Vec3d p = Vec3d(0.)) const override {
-            return abs(rand_normal_2(sampler).x() / _l);
+            return applyAniso(abs(rand_normal_2(sampler).x() / _l));
         }
 
         virtual Vec2d sample_spectral_density_2d(PathSampleGenerator& sampler, Vec3d p = Vec3d(0.)) const override {
             double rad = (sqrt(2) * sqrt(-log(sampler.next1D()))) / _l;
             double angle = sampler.next1D() * 2 * PI;
-            return Vec2d(sin(angle), cos(angle)) *  rad;
+            return applyAniso(Vec2d(sin(angle), cos(angle)) * rad);
         }
 
         virtual Vec3d sample_spectral_density_3d(PathSampleGenerator& sampler, Vec3d p = Vec3d(0.)) const override {
-            double normal_l = vec_conv<Vec3d>(sample_standard_normal(3, sampler)).length();
-            double rad = normal_l / _l;
-            return vec_conv<Vec3d>(SampleWarp::uniformSphere(sampler.next2D()) * _aniso).normalized() * rad;
+            Vec3d normal = vec_conv<Vec3d>(sample_standard_normal(3, sampler));
+            return applyAniso(normal / double(_l));
         }
 
         virtual bool directTransmittanceKernel(const Vec3d& rd, DirectTransmittance::Kernel& kernel, double& sigma, double& scale) const override {
@@ -1211,20 +1225,20 @@ namespace Tungsten {
         virtual double sample_spectral_density(PathSampleGenerator& sampler, Vec3d p = Vec3d(0.)) const override {
             double tau = rand_gamma(_a, 1 / (_l * _l), sampler);
             double l = 1 / sqrt(tau);
-            return abs(rand_normal_2(sampler).x() / l);
+            return applyAniso(abs(rand_normal_2(sampler).x() / l));
         }
 
         virtual Vec2d sample_spectral_density_2d(PathSampleGenerator& sampler, Vec3d p = Vec3d(0.)) const override {
             double rad = 2 * sqrt(rand_gamma(_a, 0.5 / (_l * _l), sampler)) * sqrt(-log(sampler.next1D()));
             double angle = sampler.next1D() * 2 * PI;
-            return Vec2d(sin(angle), cos(angle)) * rad;
+            return applyAniso(Vec2d(sin(angle), cos(angle)) * rad);
         }
 
         virtual Vec3d sample_spectral_density_3d(PathSampleGenerator& sampler, Vec3d p = Vec3d(0.)) const override {
-            double tau = 2 * sqrt(rand_gamma(_a, 0.5 / (_l * _l), sampler));
+            // Scale mixture of squared exponentials with inverse squared length scale tau
+            double tau = rand_gamma(_a, 1 / (_l * _l), sampler);
             Vec3d normal = vec_conv<Vec3d>(sample_standard_normal(3, sampler));
-            double rad = sqrt(2) * 1/tau * normal.length();
-            return vec_conv<Vec3d>(SampleWarp::uniformSphere(sampler.next2D())) * rad;
+            return applyAniso(normal * sqrt(tau));
         }
 
     private:
@@ -1281,13 +1295,21 @@ namespace Tungsten {
         }
 
         virtual double sample_spectral_density(PathSampleGenerator& sampler, Vec3d p = Vec3d(0.)) const override {
-            return sqrt(-_v + _v * pow(1 - sampler.next1D(), -1. / _v)) / (sqrt(2) * _l * PI) * sin(PI * sampler.next1D());
+            // Angular frequency, like the other kernels
+            return applyAniso(sqrt(2 * (-_v + _v * pow(1 - sampler.next1D(), -1. / _v))) / _l * sin(PI * sampler.next1D()));
         }
 
         virtual Vec2d sample_spectral_density_2d(PathSampleGenerator& sampler, Vec3d p = Vec3d(0.)) const override {
-            double r = sqrt(-_v + _v * pow(1 - sampler.next1D(), -1. / _v)) / (sqrt(2) * _l * PI);
+            double r = sqrt(2 * (-_v + _v * pow(1 - sampler.next1D(), -1. / _v))) / _l;
             double angle = sampler.next1D() * 2 * PI;
-            return Vec2d(sin(angle), cos(angle)) * r;
+            return applyAniso(Vec2d(sin(angle), cos(angle)) * r);
+        }
+
+        virtual Vec3d sample_spectral_density_3d(PathSampleGenerator& sampler, Vec3d p = Vec3d(0.)) const override {
+            // The spectrum is a multivariate Student t distribution with 2v degrees of freedom
+            double tau = rand_gamma(_v, 1., sampler);
+            Vec3d normal = vec_conv<Vec3d>(sample_standard_normal(3, sampler));
+            return applyAniso(normal / (sqrt(tau) * _l));
         }
 
         virtual bool directTransmittanceKernel(const Vec3d& rd, DirectTransmittance::Kernel& kernel, double& sigma, double& scale) const override {
