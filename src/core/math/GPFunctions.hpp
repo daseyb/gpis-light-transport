@@ -1289,9 +1289,9 @@ namespace Tungsten {
         virtual bool hasAnalyticSpectralDensity() const override { return true; }
 
         virtual double spectral_density(double s) const {
-            const int D = 1;
-            return pow(2, D) * pow(PI, D / 2.) * std::tgamma(_v + D / 2.) *
-                pow(2 * _v, _v) / (std::tgamma(_v) * pow(_l, 2 * _v)) * pow(2 * _v / sqr(_l) + 4 * sqr(PI) * sqr(s), -(_v + D / 2.));
+            // Density of the angular frequency s >= 0, like the other kernels
+            double a = 2. * _v / sqr(double(_l));
+            return 2. * std::tgamma(_v + 0.5) / (std::tgamma(_v) * sqrt(PI)) * pow(a, _v) * pow(a + s * s, -(_v + 0.5));
         }
 
         virtual double sample_spectral_density(PathSampleGenerator& sampler, Vec3d p = Vec3d(0.)) const override {
