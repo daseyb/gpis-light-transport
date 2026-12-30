@@ -20,12 +20,16 @@
 
 #include <ccomplex>
 #include <random>
+#include <stdexcept>
 
 namespace Tungsten {
 
     void CovarianceFunction::loadResources() {}
 
     double CovarianceFunction::spectral_density(double s) const {
+        if (discreteSpectralDensity.empty())
+            throw std::logic_error("No spectral density for covariance function " + id());
+
         double max_t = 10;
         double dt = max_t / pow(2, 12);
         double max_w = PI / dt;

@@ -190,6 +190,11 @@ namespace Tungsten {
             return freq * sqrt(double(_aniso.x()));
         }
 
+        // The length scale l of the kernel along the x axis
+        double anisoLengthScale(double l) const {
+            return l / sqrt(double(_aniso.x()));
+        }
+
     private:
         virtual FloatD cov(FloatD absq) const = 0;
         virtual FloatDD cov(FloatDD absq) const = 0;
@@ -1142,8 +1147,9 @@ namespace Tungsten {
         virtual bool hasAnalyticSpectralDensity() const override { return true; }
 
         virtual double spectral_density(double s) const {
+            double l = anisoLengthScale(_l);
             double norm = 1.0 / (sqrt(PI / 2) * sqr(_sigma));
-            return norm * (exp(-0.5 * _l * _l * s * s) * _sigma * _sigma) / sqrt(1. / (_l * _l));
+            return norm * (exp(-0.5 * l * l * s * s) * _sigma * _sigma) / sqrt(1. / (l * l));
         }
 
         virtual double sample_spectral_density(PathSampleGenerator& sampler, Vec3d p = Vec3d(0.)) const override {
@@ -1216,10 +1222,16 @@ namespace Tungsten {
         virtual bool hasAnalyticSpectralDensity() const override { return true; }
 
         virtual double spectral_density(double s) const {
+            double l = anisoLengthScale(_l);
+
+            // For _a > 0.5 the density has a finite limit at 0, where the Bessel function is infinite
+            if (s == 0 && _a > 0.5)
+                return sqrt(2. * _a / PI) * l * std::tgamma(_a - 0.5) / std::tgamma(_a);
+
             double norm = 1.0 / (sqrt(PI / 2.) * sqr(_sigma));
-            return norm * (pow(2., 5. / 4. - _a / 2) * pow(1 / (_a * _l * _l), -(1. / 4.) - _a /
+            return norm * (pow(2., 5. / 4. - _a / 2) * pow(1 / (_a * l * l), -(1. / 4.) - _a /
                 2) * _sigma * _sigma * pow(abs(s), -0.5 + _a) *
-                std::cyl_bessel_k(0.5 - _a, (sqrt(2) * abs(s)) / sqrt(1. / (_a * _l * _l)))) / std::tgamma(_a);
+                std::cyl_bessel_k(std::abs(0.5 - _a), (sqrt(2) * abs(s)) / sqrt(1. / (_a * l * l)))) / std::tgamma(_a);
         }
 
         virtual double sample_spectral_density(PathSampleGenerator& sampler, Vec3d p = Vec3d(0.)) const override {
@@ -1289,9 +1301,9 @@ namespace Tungsten {
         virtual bool hasAnalyticSpectralDensity() const override { return true; }
 
         virtual double spectral_density(double s) const {
-            const int D = 1;
-            return pow(2, D) * pow(PI, D / 2.) * std::tgamma(_v + D / 2.) *
-                pow(2 * _v, _v) / (std::tgamma(_v) * pow(_l, 2 * _v)) * pow(2 * _v / sqr(_l) + 4 * sqr(PI) * sqr(s), -(_v + D / 2.));
+            // Density of the angular frequency s >= 0, like the other kernels
+            double a = 2. * _v / sqr(anisoLengthScale(_l));
+            return 2. * std::tgamma(_v + 0.5) / (std::tgamma(_v) * sqrt(PI)) * pow(a, _v) * pow(a + s * s, -(_v + 0.5));
         }
 
         virtual double sample_spectral_density(PathSampleGenerator& sampler, Vec3d p = Vec3d(0.)) const override {
