@@ -1,0 +1,119 @@
+{
+    "media": [
+        {
+            "name": "gp",
+            "type": "function_space_gaussian_process",
+            "phase_function": {
+                "type": "brdf",
+                "bsdf": {
+                    "albedo": [0.9, 0.45, 0.2],
+                    "type": "lambert"
+                }
+            },
+            "max_bounces": 1024,
+            "sigma_a": 0.0,
+            "sigma_s": 1.0,
+            "density": 1,
+            "sample_points": 48,
+            "step_size": 0.05,
+            "correlation_context": "goldfish",
+            "transmittance_estimator": "direct",
+            "gaussian_process": {
+                "type": "standard",
+                "mean": {
+                    "type": "homogeneous",
+                    "offset": 0
+                },
+                "covariance": {
+                    "type": "matern",
+                    "v": 2.5,
+                    "lengthScale": 0.8,
+                    "sigma": 1.0
+                }
+            }
+        }
+    ],
+    "bsdfs": [
+        {
+            "name": "floor",
+            "albedo": 0.7,
+            "type": "lambert"
+        },
+        {
+            "name": "boundary",
+            "albedo": 1,
+            "type": "forward"
+        }
+    ],
+    "primitives": [
+        {
+            "name": "floor",
+            "transform": {
+                "position": [0, 0, 0],
+                "scale": [30, 30, 30]
+            },
+            "type": "quad",
+            "bsdf": "floor"
+        },
+        {
+            "name": "container",
+            "transform": {
+                "position": [-0.8, 1.2, 0],
+                "scale": 1.0
+            },
+            "type": "sphere",
+            "bsdf": "boundary",
+            "int_medium": "gp"
+        },
+        {
+            "name": "sun",
+            "transform": {
+                "rotation": [0, 0, 50]
+            },
+            "power": 5,
+            "type": "infinite_sphere_cap",
+            "sample": true,
+            "cap_angle": 1.0
+        },
+        {
+            "name": "sky",
+            "emission": 0.07,
+            "type": "infinite_sphere",
+            "sample": false
+        }
+    ],
+    "camera": {
+        "tonemap": "filmic",
+        "resolution": [640, 400],
+        "reconstruction_filter": "tent",
+        "transform": {
+            "position": [0.5, 3.6, 7],
+            "look_at": [0.5, 0.7, 0],
+            "up": [0, 1, 0]
+        },
+        "type": "pinhole",
+        "fov": 42
+    },
+    "integrator": {
+        "type": "path_tracer",
+        "min_bounces": 0,
+        "max_bounces": 8,
+        "enable_consistency_checks": false,
+        "enable_two_sided_shading": true,
+        "enable_light_sampling": true,
+        "enable_volume_light_sampling": true
+    },
+    "renderer": {
+        "output_file": "matern-sheets.png",
+        "hdr_output_file": "matern-sheets.exr",
+        "overwrite_output_files": true,
+        "adaptive_sampling": false,
+        "enable_resume_render": false,
+        "stratified_sampler": false,
+        "scene_bvh": true,
+        "spp": 64,
+        "spp_step": 16,
+        "checkpoint_interval": "0",
+        "timeout": "0"
+    }
+}

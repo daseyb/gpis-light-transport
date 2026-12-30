@@ -104,7 +104,14 @@ if (CMAKE_COMPILER_IS_GNUCXX)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${CXX_WARNINGS} -fvisibility-inlines-hidden")
 endif()
 
-find_package(Boost REQUIRED COMPONENTS math)
+# Boost.Math is header-only here. vcpkg provides a boost_math package; most
+# Linux distributions only provide the headers.
+find_package(Boost QUIET COMPONENTS math)
+if (NOT TARGET Boost::math)
+    find_package(Boost REQUIRED)
+    add_library(Boost::math INTERFACE IMPORTED)
+    set_target_properties(Boost::math PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${Boost_INCLUDE_DIRS}")
+endif()
 
 set(core_libs core thirdparty embree Eigen3::Eigen autodiff::autodiff Spectra igl::core Boost::math)
 
@@ -148,7 +155,12 @@ else()
 endif()
 
 find_package(TBB REQUIRED)
-find_package(OpenVDB)
+find_package(OpenVDB QUIET)
+if (NOT OpenVDB_FOUND)
+    # Debian and Ubuntu install OpenVDB's own find module here.
+    list(APPEND CMAKE_MODULE_PATH "/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/cmake/OpenVDB")
+    find_package(OpenVDB)
+endif()
 if (OpenVDB_FOUND AND OpenEXR_FOUND AND TBB_FOUND)
     message(STATUS "OpenVDB detected. Building with .vdb support")
     add_definitions(-DOPENVDB_AVAILABLE)
@@ -157,7 +169,7 @@ if (OpenVDB_FOUND AND OpenEXR_FOUND AND TBB_FOUND)
     include_directories(${OpenVDB_INCLUDE_DIRS} ${Tbb_INCLUDE_DIRS})
     set(core_libs ${core_libs} OpenVDB::openvdb TBB::tbb TBB::tbbmalloc)
 
-    if(UNIX)
+    if(TARGET blosc_static)
         set(core_libs ${core_libs} blosc_static)
     endif()
 else()
@@ -219,7 +231,8 @@ set(tests
 	derivative-test realization-gen 
 	lod-gen microfacet-gen dft-realization-gen
 	intersection-test transmittance-test weight-space-test
-	phase-function-sampling bake-csg bin-to-vdb nspsr-test kernel-explorer)
+	phase-function-sampling bake-csg bin-to-vdb nspsr-test kernel-explorer
+	direct-transmittance-test)
 
 foreach (test IN LISTS tests)
 	add_executable(tungsten-${test} src/tungsten-test/${test}.cpp)

@@ -148,11 +148,17 @@ namespace Tungsten {
 
     public:
 
+        GPSampleNodeCSG() = default;
+        GPSampleNodeCSG(std::shared_ptr<GPSampleNode> left, std::shared_ptr<GPSampleNode> right) : _left(left), _right(right) {}
+
         virtual void fromJson(JsonPtr value, const Scene& scene) override;
         virtual rapidjson::Value toJson(Allocator& allocator) const override;
         virtual void loadResources() override;
 
         double perform_op(double leftSample, double rightSample) const;
+
+        const std::shared_ptr<GPSampleNode>& left() const { return _left; }
+        const std::shared_ptr<GPSampleNode>& right() const { return _right; }
 
         virtual double compute_beckmann_roughness(Vec3d p) const override {
             return _left->compute_beckmann_roughness(p);

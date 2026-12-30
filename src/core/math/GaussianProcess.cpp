@@ -120,7 +120,8 @@ void GPRealNodeValues::applyMemory(GPCorrelationContext ctxt, Vec3d rd) {
     }
     case GPCorrelationContext::Dori: {
         auto newValues = Eigen::VectorXd(1);
-        if (_isIntersect)
+        // Only one value is left if the memory was applied before, e.g. by a shadow ray
+        if (_isIntersect && _values.size() > 1)
             newValues(0) = _values(_values.size() - 2, 0);
         else
             newValues(0) = _values(_values.size() - 1, 0);

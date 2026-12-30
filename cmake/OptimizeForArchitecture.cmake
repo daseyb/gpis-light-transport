@@ -195,6 +195,9 @@ macro(OFA_AutodetectX86)
          if(_cpu_model GREATER 64) # I don't know the right number to put here. This is just a guess from the hardware I have access to
             set(TARGET_ARCHITECTURE "k8-sse3")
          endif(_cpu_model GREATER 64)
+      elseif(_cpu_family GREATER 23) # Zen 3 and later, newer than this list
+         message(WARNING "Your CPU (family ${_cpu_family}, model ${_cpu_model}) is not known. Auto-detection of optimization flags failed and will use the 65nm Core 2 CPU settings.")
+         set(TARGET_ARCHITECTURE "merom")
       endif()
    endif(_vendor_id STREQUAL "GenuineIntel")
 endmacro()
